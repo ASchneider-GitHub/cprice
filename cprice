@@ -1,7 +1,7 @@
 #!/bin/bash
 # Place in /usr/bin/cprice to call the function from anywhere
 # Requires `jq`
-  
+
 CARD_NAME="${@}"
 
 if [ -z "$CARD_NAME" ]; then
@@ -25,7 +25,23 @@ get_sku_price() {
             map(select(.languageName == "English")) |
             sort_by(.price) |
             .[0].price |
-            tostring // "N/A"'
+            (
+              if . | type == "number"
+              then
+                # Multiplies by 100, rounds, and converts to string.
+                ((. * 100) | round | tostring) as $num
+                | ($num | length) as $len
+                | (
+                  # Slices the string to insert the decimal point.
+                  if $len == 1 then "0.0" + $num
+                  elif $len == 2 then "0." + $num
+                  else $num[:$len-2] + "." + $num[$len-2:]
+                  end
+                )
+              else
+                "N/A"
+              end
+            )'
     )
     echo "$PRICE"
 }
