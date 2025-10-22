@@ -1,0 +1,74 @@
+#!/bin/bash
+# Place in /usr/bin/cprice to call the function from anywhere
+# Requires `jq`
+  
+CARD_NAME="${@}"
+
+if [ -z "$CARD_NAME" ]; then
+    echo ""
+    echo "Usage: cprice <CARD_NAME>"
+    echo "Example: cprice Gruul Signet"
+    echo ""
+    echo "(single-quotes must be escaped)"
+    echo ""
+    exit 1
+fi
+
+get_sku_price() {
+    local URL="$1"
+    local PRODUCT_ID="$2"
+
+    local PRICE=$(
+        curl -s "$URL/api/inventory/skus?productIds=$PRODUCT_ID" \
+            -H 'Accept: application/json, text/plain, */*' | \
+            jq -r '.[0].skus |
+            map(select(.languageName == "English")) |
+            sort_by(.price) |
+            .[0].price |
+            tostring // "N/A"'
+    )
+    echo "$PRICE"
+}
+
+fetch_prices() {
+    local SELLER="$1"
+    local URL="$2"
+
+    local JSON_PAYLOAD="{\"query\":\"$CARD_NAME\",\"from\":0,\"size\":24,\"sort\":[{\"field\":\"in-stock-price-sort\",\"order\":\"desc\"}]}"
+
+    local SEARCH_RESULT=$(
+        curl -s "$URL/api/catalog/search" \
+            -H 'Content-Type: application/json' \
+            --data-raw "$JSON_PAYLOAD"
+    )
+
+    echo "$SEARCH_RESULT" | jq -r --arg SELLER "$SELLER" --arg URL "$URL" '
+        .products.items?[] |
+        [
+            $SELLER,
+            .id,
+            .name,
+            .setName
+        ] | @tsv' |
+
+    while IFS=$'\t' read -r seller id name set; do
+        local live_price=$(get_sku_price "$URL" "$id")
+
+        if [[ "$live_price" != "N/A" ]] && [[ "$live_price" != "null" ]]; then
+            echo -e "$seller\t$name\t$set\t$live_price"
+        fi
+    done
+}
+
+echo -e "--- Price Check for: $CARD_NAME ---\n"
+
+{
+    echo -e "Seller\tListing Name\tSet Name\tPrice"
+    echo -e "------\t------------\t--------\t-----"
+
+    fetch_prices "RedCastle" 'https://redcastle.tcgplayerpro.com'
+    fetch_prices "GoinGaming" 'https://goingaming.tcgplayerpro.com'
+    fetch_prices "RetroShark" 'https://retrosharkgaming.tcgplayerpro.com'
+} | column -t -s $'\t'
+
+echo -e "\n--- End of Results ---"
